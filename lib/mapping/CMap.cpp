@@ -1086,6 +1086,115 @@ bool CMap::compareObjectBlitOrder(const CGObjectInstance * a, const CGObjectInst
 	return a->id < b->id;
 }
 
+std::vector<ObjectInstanceID> CMap::getObjectsInGlobalBlitOrder() const
+{
+	std::vector<ObjectInstanceID> ids;
+	ids.reserve(objects.size());
+
+	std::vector<const CGObjectInstance *> idToObj(objects.size(), nullptr);
+	for(const auto & obj : objects)
+	{
+		if(!obj)
+			continue;
+
+		const int idx = obj->id.getNum();
+		if(idx < 0)
+			continue;
+
+		if(static_cast<size_t>(idx) >= idToObj.size())
+			idToObj.resize(static_cast<size_t>(idx) + 1, nullptr);
+
+		idToObj[idx] = obj.get();
+		ids.push_back(obj->id);
+	}
+
+	if(ids.size() < 2)
+		return ids;
+
+	std::vector<int> score(idToObj.size(), 0);
+	MapTilesStorage<std::vector<ObjectInstanceID>> blockedAt(int3(width, height, levels()));
+
+	for(const auto id : ids)
+	{
+		const auto idx = id.getNum();
+		const auto * obj = (idx >= 0 && static_cast<size_t>(idx) < idToObj.size()) ? idToObj[idx] : nullptr;
+		if(!obj)
+			continue;
+
+		for(const auto & offset : obj->getBlockedOffsets())
+		{
+			const int3 tile = obj->anchorPos() + offset;
+			if(isInTheMap(tile) && obj->blockingAt(tile))
+				blockedAt[tile].push_back(id);
+		}
+	}
+
+	for(const auto id : ids)
+	{
+		const auto idx = id.getNum();
+		const auto * obj = (idx >= 0 && static_cast<size_t>(idx) < idToObj.size()) ? idToObj[idx] : nullptr;
+		if(!obj)
+			continue;
+
+		for(const auto & offset : obj->getBlockedOffsets())
+		{
+			const int3 tile = obj->anchorPos() + offset + int3(0, 1, 0);
+			if(!isInTheMap(tile))
+				continue;
+
+			for(const auto & otherId : blockedAt[tile])
+			{
+				if(otherId == id)
+					continue;
+
+				const int otherIdx = otherId.getNum();
+				if(otherIdx >= 0 && static_cast<size_t>(otherIdx) < score.size())
+					score[otherIdx] += 1;
+				if(idx >= 0 && static_cast<size_t>(idx) < score.size())
+					score[idx] -= 1;
+			}
+		}
+	}
+
+	const auto lessByGlobalOrder = [&](ObjectInstanceID aId, ObjectInstanceID bId)
+	{
+		const int aIdx = aId.getNum();
+		const int bIdx = bId.getNum();
+		const auto * a = (aIdx >= 0 && static_cast<size_t>(aIdx) < idToObj.size()) ? idToObj[aIdx] : nullptr;
+		const auto * b = (bIdx >= 0 && static_cast<size_t>(bIdx) < idToObj.size()) ? idToObj[bIdx] : nullptr;
+
+		if(!a || !b)
+			return a != nullptr;
+
+		const int aPriority = a->appearance->printPriority;
+		const int bPriority = b->appearance->printPriority;
+		if(aPriority != 0 || bPriority != 0)
+		{
+			if(aPriority != bPriority)
+				return aPriority > bPriority;
+			return aId < bId;
+		}
+
+		const int aScore = (aIdx >= 0 && static_cast<size_t>(aIdx) < score.size()) ? score[aIdx] : 0;
+		const int bScore = (bIdx >= 0 && static_cast<size_t>(bIdx) < score.size()) ? score[bIdx] : 0;
+		if(aScore != bScore)
+			return aScore < bScore;
+
+		if(a->anchorPos().y != b->anchorPos().y)
+			return a->anchorPos().y < b->anchorPos().y;
+
+		const bool aHero = a->ID == Obj::HERO;
+		const bool bHero = b->ID == Obj::HERO;
+		if(aHero != bHero)
+			return !aHero;
+
+		return aId < bId;
+	};
+
+	std::sort(ids.begin(), ids.end(), lessByGlobalOrder);
+	return ids;
+}
+
 void CMap::deserializeHeroPool(const std::vector<std::shared_ptr<CGHeroInstance> > & poolFromSave)
 {
 	heroesPool.resize(poolFromSave.size());

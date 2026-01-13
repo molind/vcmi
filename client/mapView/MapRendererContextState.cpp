@@ -22,20 +22,41 @@
 #include "../../lib/mapObjects/CGHeroInstance.h"
 #include "../../lib/mapping/CMap.h"
 
-static bool compareObjectBlitOrder(ObjectInstanceID left, ObjectInstanceID right)
+static std::vector<int> buildBlitOrderRank(const CMap * map)
 {
-	//FIXME: remove mh access
-	return CMap::compareObjectBlitOrder(GAME->map().getMap()->getObject(left), GAME->map().getMap()->getObject(right));
+	if(!map)
+		return {};
+
+	auto order = map->getObjectsInGlobalBlitOrder();
+	size_t maxId = 0;
+	for(const auto id : order)
+		maxId = std::max(maxId, static_cast<size_t>(id.getNum()));
+
+	std::vector<int> rank(maxId + 1, -1);
+	for(size_t i = 0; i < order.size(); ++i)
+		rank[order[i].getNum()] = static_cast<int>(i);
+
+	return rank;
+}
+
+static int getBlitRank(const std::vector<int> & rank, ObjectInstanceID id)
+{
+	const int idx = id.getNum();
+	if(idx >= 0 && static_cast<size_t>(idx) < rank.size() && rank[idx] >= 0)
+		return rank[idx];
+	return idx;
 }
 
 MapRendererContextState::MapRendererContextState()
 {
+	auto * map = GAME->map().getMap();
+	blitOrderRank = buildBlitOrderRank(map);
 	auto mapSize = GAME->interface()->cb->getMapSize();
 
 	objects.resize(boost::extents[mapSize.z][mapSize.x][mapSize.y]);
 
 	logGlobal->debug("Loading map objects");
-	for(const auto & obj : GAME->map().getMap()->getObjects())
+	for(const auto & obj : map->getObjects())
 		addObject(obj);
 	logGlobal->debug("Done loading map objects");
 }
@@ -54,7 +75,15 @@ void MapRendererContextState::addObject(const CGObjectInstance * obj)
 			if(GAME->interface()->cb->isInTheMap(currTile) && obj->coveringAt(currTile))
 			{
 				auto & container = objects[currTile.z][currTile.x][currTile.y];
-				auto position = std::upper_bound(container.begin(), container.end(), obj->id, compareObjectBlitOrder);
+				auto lessByRank = [this](ObjectInstanceID left, ObjectInstanceID right)
+				{
+					const int leftRank = getBlitRank(blitOrderRank, left);
+					const int rightRank = getBlitRank(blitOrderRank, right);
+					if(leftRank != rightRank)
+						return leftRank < rightRank;
+					return left < right;
+				};
+				auto position = std::upper_bound(container.begin(), container.end(), obj->id, lessByRank);
 				container.insert(position, obj->id);
 			}
 		}
@@ -77,9 +106,16 @@ void MapRendererContextState::addMovingObject(const CGObjectInstance * object, c
 			if(GAME->interface()->cb->isInTheMap(currTile))
 			{
 				auto & container = objects[currTile.z][currTile.x][currTile.y];
-
-				container.push_back(object->id);
-				boost::range::sort(container, compareObjectBlitOrder);
+				auto lessByRank = [this](ObjectInstanceID left, ObjectInstanceID right)
+				{
+					const int leftRank = getBlitRank(blitOrderRank, left);
+					const int rightRank = getBlitRank(blitOrderRank, right);
+					if(leftRank != rightRank)
+						return leftRank < rightRank;
+					return left < right;
+				};
+				auto position = std::upper_bound(container.begin(), container.end(), object->id, lessByRank);
+				container.insert(position, object->id);
 			}
 		}
 	}

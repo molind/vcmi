@@ -25,11 +25,6 @@ namespace
 {
 const int tileSize = 32;
 
-bool objectBlitOrderSorter(const ObjectRect & a, const ObjectRect & b)
-{
-	return CMap::compareObjectBlitOrder(a.obj, b.obj);
-}
-
 QImage flippedImage(const std::shared_ptr<QImage> & image, ui8 rotationFlags)
 {
 	const ui8 rotation = rotationFlags % 4;
@@ -70,6 +65,42 @@ void MapHandler::reset(const CMap * Map)
 	map = Map;
 	initObjectRects();
 	logGlobal->info("\tMaking object rects");
+}
+
+void MapHandler::updateBlitOrderRank()
+{
+	blitOrderRank.clear();
+	if(!map)
+		return;
+
+	auto order = map->getObjectsInGlobalBlitOrder();
+	size_t maxId = 0;
+	for(const auto id : order)
+		maxId = std::max(maxId, static_cast<size_t>(id.getNum()));
+
+	blitOrderRank.assign(maxId + 1, -1);
+	for(size_t i = 0; i < order.size(); ++i)
+		blitOrderRank[order[i].getNum()] = static_cast<int>(i);
+}
+
+int MapHandler::getBlitRank(const CGObjectInstance * obj) const
+{
+	if(!obj)
+		return -1;
+
+	const int idx = obj->id.getNum();
+	if(idx >= 0 && static_cast<size_t>(idx) < blitOrderRank.size() && blitOrderRank[idx] >= 0)
+		return blitOrderRank[idx];
+	return idx;
+}
+
+bool MapHandler::blitOrderLess(const ObjectRect & a, const ObjectRect & b) const
+{
+	const int rankA = getBlitRank(a.obj);
+	const int rankB = getBlitRank(b.obj);
+	if(rankA != rankB)
+		return rankA < rankB;
+	return a.obj->id < b.obj->id;
 }
 
 void MapHandler::initTerrainGraphics()
@@ -265,6 +296,8 @@ void MapHandler::initObjectRects()
 	if(!map)
 		return;
 
+	updateBlitOrderRank();
+
 	tileObjects.resize(map->width * map->height * map->levels());
 
 	//initializing objects / rects
@@ -274,7 +307,10 @@ void MapHandler::initObjectRects()
 	}
 
 	for(auto & tt : tileObjects)
-		stable_sort(tt.begin(), tt.end(), objectBlitOrderSorter);
+		stable_sort(tt.begin(), tt.end(), [this](const ObjectRect & a, const ObjectRect & b)
+		{
+			return blitOrderLess(a, b);
+		});
 }
 
 ObjectRect::ObjectRect(const CGObjectInstance * obj_, QRect rect_)
@@ -345,8 +381,7 @@ void MapHandler::drawObjects(QPainter & painter, const QRectF & section, int z, 
 {
 	painter.setRenderHint(QPainter::Antialiasing, false);
 	painter.setRenderHint(QPainter::SmoothPixmapTransform, false);
-	auto blitOrder = [](const CGObjectInstance * a, const CGObjectInstance * b) { return CMap::compareObjectBlitOrder(a, b);};
-	std::set<const CGObjectInstance *, decltype(blitOrder)> objects;
+	std::set<const CGObjectInstance *> objects;
 
 
 	int left = static_cast<int>(std::round(section.left()))/tileSize;
@@ -365,7 +400,21 @@ void MapHandler::drawObjects(QPainter & painter, const QRectF & section, int z, 
 		}
 	}
 
-	for (auto const& object : objects)
+	std::vector<const CGObjectInstance *> orderedObjects;
+	orderedObjects.reserve(objects.size());
+	for(const auto * object : objects)
+		orderedObjects.push_back(object);
+
+	std::sort(orderedObjects.begin(), orderedObjects.end(), [this](const CGObjectInstance * a, const CGObjectInstance * b)
+	{
+		const int rankA = getBlitRank(a);
+		const int rankB = getBlitRank(b);
+		if(rankA != rankB)
+			return rankA < rankB;
+		return a->id < b->id;
+	});
+
+	for(const auto * object : orderedObjects)
 	{
 		int3 pos = object->pos;
 		drawObjectAt(painter, object, pos.x, pos.y, section.topLeft(), locked.count(object));
@@ -439,12 +488,17 @@ void MapHandler::drawMinimapTile(QPainter & painter, int x, int y, int z)
 
 std::set<int3> MapHandler::invalidate(const CGObjectInstance * obj)
 {
+	updateBlitOrderRank();
+
 	auto t1 = removeObject(obj);
 	auto t2 = addObject(obj);
 	t1.insert(t2.begin(), t2.end());
 
 	for(auto & tt : t2)
-		stable_sort(tileObjects[index(tt)].begin(), tileObjects[index(tt)].end(), objectBlitOrderSorter);
+		stable_sort(tileObjects[index(tt)].begin(), tileObjects[index(tt)].end(), [this](const ObjectRect & a, const ObjectRect & b)
+		{
+			return blitOrderLess(a, b);
+		});
 
 	return t1;
 }

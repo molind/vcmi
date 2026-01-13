@@ -55,6 +55,7 @@ public:
 	using MapObjectsList = std::vector<MapObject>;
 
 	boost::multi_array<MapObjectsList, 3> objects;
+	std::vector<int> blitOrderRank;
 
 	void addObject(const CGObjectInstance * object);
 	void addMovingObject(const CGObjectInstance * object, const int3 & tileFrom, const int3 & tileDest);

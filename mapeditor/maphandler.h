@@ -77,9 +77,14 @@ private:
 	
 	std::vector<TileObjects> tileObjects; //information about map tiles
 	std::map<const CGObjectInstance *, std::set<int3>> tilesCache; //set of tiles belonging to object
-	
+	std::vector<int> blitOrderRank;
+
 	const CMap * map = nullptr;
-	
+
+	void updateBlitOrderRank();
+	int getBlitRank(const CGObjectInstance * obj) const;
+	bool blitOrderLess(const ObjectRect & a, const ObjectRect & b) const;
+
 	void initObjectRects();
 	void initTerrainGraphics();
 	QRgb getTileColor(int x, int y, int z);

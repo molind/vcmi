@@ -283,6 +283,7 @@ public:
 
 	void saveCompatibilityStoreAllocatedArtifactID();
 	void parseUidCounter();
+	std::vector<ObjectInstanceID> getObjectsInGlobalBlitOrder() const;
 	static bool compareObjectBlitOrder(const CGObjectInstance * a, const CGObjectInstance * b);
 
 private:
